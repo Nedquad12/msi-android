@@ -3,13 +3,13 @@ package com.membahassahamindonesia.android
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
 import android.util.Base64
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
@@ -17,14 +17,21 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
+import kotlin.concurrent.thread
 
 /**
  * Wrapper WebView resmi dan terbuka untuk Membahas Saham Indonesia (Android).
@@ -34,6 +41,7 @@ import java.security.SecureRandom
  * - Hanya memuat halaman HTTPS dari domain membahassahamindonesia.com dan subdomainnya.
  * - Tautan eksternal (Telegram, WhatsApp, dll.) dibuka di browser/aplikasi bawaan perangkat.
  * - Login Google menggunakan Chrome Custom Tabs + PKCE (msi-app://auth?code=...).
+ * - Pengecekan update otomatis membaca JSON versi resmi dari membahassahamindonesia.com.
  * - Tidak ada pelacakan, tidak ada baca SMS/OTP, dan tidak ada kode tersembunyi.
  */
 class MainActivity : AppCompatActivity() {
@@ -42,11 +50,12 @@ class MainActivity : AppCompatActivity() {
         private const val SITE_DOMAIN = "membahassahamindonesia.com"
         private const val APP_SCHEME = "msi-app"
         private const val VIP_HOME = "https://vip.membahassahamindonesia.com/login?app=1"
+        private const val UPDATE_META_URL = "https://membahassahamindonesia.com/desktop/android-latest.json"
+        private const val DEFAULT_APK_URL = "https://membahassahamindonesia.com/download/android"
         private const val LOGIN_TIMEOUT_MS = 10 * 60 * 1000L
         private val EXTERNAL_SCHEMES = setOf("https", "http", "mailto", "tg")
     }
 
-    private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var webView: WebView
 
     private var pendingVerifier: String? = null
@@ -59,29 +68,53 @@ class MainActivity : AppCompatActivity() {
 
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = Color.parseColor("#0B111D")
+        window.navigationBarColor = Color.parseColor("#0B111D")
 
-        swipeRefresh = SwipeRefreshLayout(this).apply {
-            setColorSchemeColors(Color.parseColor("#3B82F6"))
-            setProgressBackgroundColorSchemeColor(Color.parseColor("#0F172A"))
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0B111D"))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        // Jaga jarak aman dari status bar, navigation bar, dan keyboard (Android 14/15+)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
         }
 
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0B111D"))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
                 useWideViewPort = true
-                loadWithOverviewMode = true
+                loadWithOverviewMode = false
+                textZoom = 100
+                builtInZoomControls = false
+                displayZoomControls = false
+                mediaPlaybackRequiresUserGesture = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 allowFileAccess = false
                 allowContentAccess = false
                 setSupportMultipleWindows(false)
                 javaScriptCanOpenWindowsAutomatically = false
+                // Samakan User-Agent dengan Chrome Mobile agar layout & script web mobile identik 100%
+                userAgentString = userAgentString.replace("; wv)", ")")
             }
 
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            cm.setAcceptThirdPartyCookies(this, true)
 
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
@@ -89,16 +122,13 @@ class MainActivity : AppCompatActivity() {
                     view: WebView,
                     request: WebResourceRequest
                 ): Boolean {
+                    // Jangan ganggu iframe / sub-frame (mis. video kelas atau widget)
+                    if (!request.isForMainFrame) return false
                     val uri = request.url ?: return false
                     return handleNavigation(uri)
                 }
 
-                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                    swipeRefresh.isRefreshing = true
-                }
-
                 override fun onPageFinished(view: WebView, url: String?) {
-                    swipeRefresh.isRefreshing = false
                     CookieManager.getInstance().flush()
                     view.evaluateJavascript("window.__MSI_ANDROID__ = true;", null)
                 }
@@ -109,11 +139,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Hanya aktifkan pull-to-refresh saat posisi scroll paling atas agar tidak bentrok dengan drag chart
-        swipeRefresh.setOnChildScrollUpCallback { _, _ -> webView.scrollY > 0 }
-        swipeRefresh.setOnRefreshListener { webView.reload() }
-        swipeRefresh.addView(webView)
-        setContentView(swipeRefresh)
+        root.addView(webView)
+        setContentView(root)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -130,6 +157,8 @@ class MainActivity : AppCompatActivity() {
         } else if (!handleDeepLink(intent)) {
             webView.loadUrl(VIP_HOME)
         }
+
+        checkForUpdate()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -228,6 +257,64 @@ class MainActivity : AppCompatActivity() {
 
         webView.loadUrl(target)
         return true
+    }
+
+    /**
+     * Cek versi terbaru aplikasi Android dari membahassahamindonesia.com/desktop/android-latest.json.
+     * Jika tersedia versi lebih baru, tampilkan dialog konfirmasi agar user bisa langsung mengunduh APK baru.
+     */
+    private fun checkForUpdate() {
+        thread(isDaemon = true) {
+            try {
+                Thread.sleep(3000)
+                val conn = (URL(UPDATE_META_URL).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    return@thread
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+
+                val json = JSONObject(body)
+                val remoteCode = json.optInt("versionCode", 0)
+                val remoteVersion = json.optString("version", "").trim()
+                val notes = json.optString("notes", "").trim()
+                val rawUrl = json.optString("url", DEFAULT_APK_URL).trim()
+                val downloadUri = Uri.parse(if (rawUrl.isNotEmpty()) rawUrl else DEFAULT_APK_URL)
+                if (!isMsiUri(downloadUri)) return@thread
+
+                if (remoteCode > BuildConfig.VERSION_CODE) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        val msg = buildString {
+                            append("Versi baru aplikasi MSI")
+                            if (remoteVersion.isNotEmpty()) append(" (v$remoteVersion)")
+                            append(" sudah tersedia. Versi Anda: v${BuildConfig.VERSION_NAME}.")
+                            if (notes.isNotEmpty()) {
+                                append("\n\nPembaruan:\n")
+                                append(notes)
+                            }
+                            append("\n\nUnduh dan pasang pembaruan sekarang?")
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Update MSI Tersedia")
+                            .setMessage(msg)
+                            .setPositiveButton("Update Sekarang") { _, _ ->
+                                openOutside(downloadUri)
+                            }
+                            .setNegativeButton("Nanti", null)
+                            .show()
+                    }
+                }
+            } catch (_: Exception) {
+                // Abaikan jika offline atau metadata belum tersedia
+            }
+        }
     }
 
     private fun handleDownload(
