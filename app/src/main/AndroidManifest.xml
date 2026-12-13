@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- HANYA 1 izin: akses internet. Tanpa akses SMS, Kontak, Lokasi, Kamera, atau Telepon. -->
+    <!-- Hanya 2 izin transparan:
+         1. INTERNET: memuat web membahassahamindonesia.com & cek harga indeks/BTC/XAU.
+         2. POST_NOTIFICATIONS: menampilkan notifikasi pergerakan indeks/BTC/XAU (opsional, bisa ditolak user).
+         Tanpa akses SMS, Kontak, Lokasi, Kamera, atau Telepon. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"
