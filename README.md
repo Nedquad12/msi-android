@@ -12,7 +12,7 @@ Aplikasi Android resmi **PT Membahas Saham Indonesia** yang dibangun secara terb
 
 ## Verifikasi File APK
 
-Setelah mengunduh `MSI.apk`, Anda dapat mencocokkan checksum SHA-256 dengan `SHA256SUMS.txt` di halaman [Releases](https://github.com/Nedquad12/msi-android/releases):
+Setelah mengunduh `MSI.apk`, Anda dapat mencocokkan checksum SHA-256 dengan `SHA256SUMS.txt` di halaman [Releases](https://github.com/Nedquad12/soy/releases):
 
 ```bash
 sha256sum MSI.apk
