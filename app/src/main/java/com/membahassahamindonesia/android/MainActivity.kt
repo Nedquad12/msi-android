@@ -119,8 +119,8 @@ class MainActivity : AppCompatActivity() {
                 allowContentAccess = false
                 setSupportMultipleWindows(false)
                 javaScriptCanOpenWindowsAutomatically = false
-                // Samakan User-Agent dengan Chrome Mobile agar layout & script web mobile identik 100%
-                userAgentString = userAgentString.replace("; wv)", ")")
+                // Samakan User-Agent dengan Chrome Mobile + penanda MSIAndroid agar tombol Download APK otomatis hilang di dalam aplikasi
+                userAgentString = userAgentString.replace("; wv)", ")") + " MSIAndroid"
             }
 
             val cm = CookieManager.getInstance()
@@ -141,7 +141,10 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     CookieManager.getInstance().flush()
-                    view.evaluateJavascript("window.__MSI_ANDROID__ = true;", null)
+                    view.evaluateJavascript(
+                        "window.__MSI_ANDROID__ = true; try{sessionStorage.setItem('msiDesktopApp','1');}catch(e){} var b=document.getElementById('gxAndroidBtn'); if(b) b.hidden=true;",
+                        null
+                    )
                 }
             }
 
