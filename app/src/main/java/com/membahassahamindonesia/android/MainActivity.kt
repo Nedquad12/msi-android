@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -42,12 +43,11 @@ import kotlin.concurrent.thread
  * Wrapper WebView resmi dan terbuka untuk Membahas Saham Indonesia (Android).
  *
  * Prinsip keamanan & transparansi:
- * - Hanya meminta 1 izin Android: INTERNET.
+ * - Hanya meminta izin Android: INTERNET dan POST_NOTIFICATIONS (opsional).
  * - Hanya memuat halaman HTTPS dari domain membahassahamindonesia.com dan subdomainnya.
  * - Tautan eksternal (Telegram, WhatsApp, dll.) dibuka di browser/aplikasi bawaan perangkat.
  * - Login Google menggunakan Chrome Custom Tabs + PKCE (msi-app://auth?code=...).
- * - Pengecekan update otomatis membaca JSON versi resmi dari membahassahamindonesia.com.
- * - Tidak ada pelacakan, tidak ada baca SMS/OTP, dan tidak ada kode tersembunyi.
+ * - Notifikasi real-time Signal AI (Entry/TP/CL) & Price Alert lewat FCM + bridge WebView.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -70,7 +70,24 @@ class MainActivity : AppCompatActivity() {
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) MarketAlertWorker.schedule(this)
+        if (granted) {
+            MarketAlertWorker.schedule(this)
+            NotificationHelper.syncCurrentFcmToken(this)
+        }
+    }
+
+    private inner class MsiAndroidBridge {
+        @JavascriptInterface
+        fun notify(title: String?, body: String?, url: String?, channelId: String?, tag: String?) {
+            NotificationHelper.show(
+                context = applicationContext,
+                title = title.orEmpty(),
+                body = body.orEmpty(),
+                url = url.orEmpty().ifBlank { "/signal" },
+                channelId = channelId.orEmpty().ifBlank { NotificationHelper.CHANNEL_SIGNALS },
+                tag = tag.orEmpty()
+            )
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -117,7 +134,7 @@ class MainActivity : AppCompatActivity() {
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 allowFileAccess = false
                 allowContentAccess = false
-                setSupportMultipleWindows(false)
+                setSupportMultipleWindows = false
                 javaScriptCanOpenWindowsAutomatically = false
                 // Samakan User-Agent dengan Chrome Mobile + penanda MSIAndroid agar tombol Download APK otomatis hilang di dalam aplikasi
                 userAgentString = userAgentString.replace("; wv)", ")") + " MSIAndroid"
@@ -126,6 +143,8 @@ class MainActivity : AppCompatActivity() {
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(this, true)
+
+            addJavascriptInterface(MsiAndroidBridge(), "MSIAndroid")
 
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
@@ -145,6 +164,9 @@ class MainActivity : AppCompatActivity() {
                         "window.__MSI_ANDROID__ = true; try{sessionStorage.setItem('msiDesktopApp','1');}catch(e){} var b=document.getElementById('gxAndroidBtn'); if(b) b.hidden=true;",
                         null
                     )
+                    if (url != null && url.startsWith("https://vip.$SITE_DOMAIN")) {
+                        NotificationHelper.syncCurrentFcmToken(this@MainActivity)
+                    }
                 }
             }
 
@@ -168,15 +190,16 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
-        } else if (!handleDeepLink(intent)) {
+        } else if (!handleIntentTarget(intent)) {
             webView.loadUrl(VIP_HOME)
         }
 
         checkForUpdate()
-        setupMarketAlerts()
+        setupNotifications()
     }
 
-    private fun setupMarketAlerts() {
+    private fun setupNotifications() {
+        NotificationHelper.ensureChannels(this)
         MarketAlertWorker.ensureChannel(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -185,18 +208,35 @@ class MainActivity : AppCompatActivity() {
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
                 MarketAlertWorker.schedule(this)
+                NotificationHelper.syncCurrentFcmToken(this)
             } else {
                 notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } else {
             MarketAlertWorker.schedule(this)
+            NotificationHelper.syncCurrentFcmToken(this)
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleDeepLink(intent)
+        handleIntentTarget(intent)
+    }
+
+    private fun handleIntentTarget(intent: Intent?): Boolean {
+        if (handleDeepLink(intent)) return true
+        val notifUrl = intent?.getStringExtra(NotificationHelper.EXTRA_OPEN_URL)
+            ?: intent?.getStringExtra("url")
+        if (!notifUrl.isNullOrBlank()) {
+            val resolved = if (notifUrl.startsWith("/")) "https://vip.$SITE_DOMAIN$notifUrl" else notifUrl
+            val uri = Uri.parse(resolved)
+            if (isMsiUri(uri)) {
+                webView.loadUrl(uri.toString())
+                return true
+            }
+        }
+        return false
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Hanya 2 izin transparan:
-         1. INTERNET: memuat web membahassahamindonesia.com & cek harga indeks/BTC/XAU.
-         2. POST_NOTIFICATIONS: menampilkan notifikasi pergerakan indeks/BTC/XAU (opsional, bisa ditolak user).
+         1. INTERNET: memuat web membahassahamindonesia.com & menerima notifikasi real-time.
+         2. POST_NOTIFICATIONS: menampilkan notifikasi Signal AI (Entry/TP/CL), Price Alert, dan pergerakan indeks.
          Tanpa akses SMS, Kontak, Lokasi, Kamera, atau Telepon. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -16,6 +16,21 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MSI"
         android:usesCleartextTraffic="false">
+
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="msi_signals" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@mipmap/ic_launcher" />
+
+        <service
+            android:name=".MsiFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
 
         <activity
             android:name=".MainActivity"
