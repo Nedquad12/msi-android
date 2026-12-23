@@ -134,7 +134,7 @@ class MainActivity : AppCompatActivity() {
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 allowFileAccess = false
                 allowContentAccess = false
-                setSupportMultipleWindows = false
+                setSupportMultipleWindows(false)
                 javaScriptCanOpenWindowsAutomatically = false
                 // Samakan User-Agent dengan Chrome Mobile + penanda MSIAndroid agar tombol Download APK otomatis hilang di dalam aplikasi
                 userAgentString = userAgentString.replace("; wv)", ")") + " MSIAndroid"
